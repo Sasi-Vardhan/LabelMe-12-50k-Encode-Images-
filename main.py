@@ -18,10 +18,7 @@ CLASSES_TXT_PATH = os.path.join(DATA_DIR, "classes.txt")
 with open(CLASSES_TXT_PATH) as f:
     class_map_s2i = {line.strip(): i for i, line in enumerate(f) if line.strip()}
 
-class_map_i2s = {v: k for k, v in class_map_s2i.items()}
 NUM_CLASSES = len(class_map_s2i)
-
-print("Classes:", NUM_CLASSES)
 
 # ===================== BUILD LOOKUP ===================== #
 def build_lookup(base_dir):
@@ -39,14 +36,9 @@ def build_lookup(base_dir):
 
     return lookup
 
-print("Building lookup...")
 train_lookup = build_lookup(TRAIN_DIR)
-test_lookup = build_lookup(TEST_DIR)
 
-print("Train images:", len(train_lookup))
-print("Test images:", len(test_lookup))
-
-# ===================== LOAD ANNOTATIONS ===================== #
+# ===================== LOAD METADATA ===================== #
 def load_metadata(annot_path, lookup):
     data = []
 
@@ -71,10 +63,6 @@ def load_metadata(annot_path, lookup):
     return pd.DataFrame(data, columns=["img_path", "label"])
 
 train_df = load_metadata(TRAIN_ANNOT_PATH, train_lookup)
-test_df = load_metadata(TEST_ANNOT_PATH, test_lookup)
-
-print("Train size:", len(train_df))
-print("Test size:", len(test_df))
 
 # ===================== IMAGE LOADER ===================== #
 def load_image(path, size=(224, 224)):
@@ -82,32 +70,36 @@ def load_image(path, size=(224, 224)):
         with Image.open(path) as img:
             img = img.convert("RGB")
             img = img.resize(size)
-            return np.array(img) / 255.0
+            return np.array(img, dtype=np.float32) / 255.0
     except:
         return None
 
-# ===================== CHUNK GENERATOR ===================== #
-def chunk_generator(df, chunk_size=64):
+# ===================== CHUNK PROCESSING ===================== #
+def process_in_chunks(df, chunk_size=200):
+    final_chunks = []
+
     for i in range(0, len(df), chunk_size):
-        chunk = df.iloc[i:i+chunk_size]
+        print(f"Processing chunk {i}...")
+
+        chunk = df.iloc[i:i+chunk_size].copy()
 
         images = []
-        labels = []
 
-        for _, row in chunk.iterrows():
-            img = load_image(row["img_path"])
-            if img is not None:
-                images.append(img)
-                labels.append(row["label"])
+        for path in chunk["img_path"]:
+            img = load_image(path)
+            images.append(img)
 
-        if len(images) == 0:
-            continue
+        chunk["image_data"] = images
 
-        yield np.array(images), np.array(labels)
+        # remove bad images
+        chunk = chunk[chunk["image_data"].notnull()]
 
-# ===================== EXAMPLE USAGE ===================== #
+        final_chunks.append(chunk)
 
-# Just testing chunk loading
-for X_batch, y_batch in chunk_generator(train_df, chunk_size=32):
-    print("Batch shape:", X_batch.shape, y_batch.shape)
-    break
+    return pd.concat(final_chunks, ignore_index=True)
+
+# ===================== RUN ===================== #
+# train_df = process_in_chunks(train_df, chunk_size=200)
+
+# print("\nFinal DF shape:", train_df.shape)
+# print(train_df.head())
